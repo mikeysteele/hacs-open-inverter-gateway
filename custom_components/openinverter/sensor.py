@@ -374,8 +374,18 @@ async def async_setup_entry(
 
     entities_to_add = []
     if coordinator.data:
-        # Use the Hostname from the data for the device name if available
-        device_name = coordinator.data.get("Hostname", config_entry.title)
+        # Use the Hostname from the data for the device name if available, ensuring it's a non-empty string
+        raw_device_name = coordinator.data.get("Hostname")
+        if raw_device_name is not None and not isinstance(raw_device_name, dict | list | set):
+            device_name = str(raw_device_name).strip()
+            # Treat common default/placeholder hostnames as empty to trigger fallback
+            if device_name.lower() in ("0", "null", "none"):
+                device_name = ""
+        else:
+            device_name = ""
+
+        if not device_name:
+            device_name = config_entry.title
 
         for json_key, description in SENSOR_DESCRIPTIONS.items():
             if json_key in coordinator.data:
