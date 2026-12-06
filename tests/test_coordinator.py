@@ -1,7 +1,9 @@
 from datetime import timedelta
+from types import MappingProxyType
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from homeassistant.config_entries import ConfigEntry, current_entry
 from homeassistant.const import CONF_IP_ADDRESS, CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import UpdateFailed
@@ -176,3 +178,59 @@ async def test_persistence_load_and_save(mock_hass, mock_config_entry, mock_sess
         save_call_args = mock_store_instance.async_save.call_args[0][0]
         assert save_call_args["data"] == {"Mac": "11:22:33:44:55:66"}
         assert "timestamp" in save_call_args
+
+
+def _make_real_config_entry() -> ConfigEntry:
+    """Create a real ConfigEntry instance for listener lifecycle tests."""
+    return ConfigEntry(
+        version=1,
+        minor_version=1,
+        domain="open_inverter_gateway",
+        title="Test Inverter",
+        data=MOCK_CONFIG_DATA,
+        options=MOCK_OPTIONS_DATA,
+        source="user",
+        unique_id=MOCK_IP,
+        discovery_keys=MappingProxyType({}),
+    )
+
+
+@pytest.mark.asyncio
+async def test_async_shutdown_is_idempotent(mock_hass, mock_session):
+    """Test calling async_shutdown multiple times removes the listener once without error."""
+    entry = _make_real_config_entry()
+    coordinator = OpenInverterDataUpdateCoordinator(mock_hass, entry)
+
+    assert coordinator._handle_options_update in entry.update_listeners
+
+    await coordinator.async_shutdown()
+
+    assert coordinator._handle_options_update not in entry.update_listeners
+    assert coordinator._unsub_options_update_listener is None
+
+    # Second shutdown must not raise ValueError
+    await coordinator.async_shutdown()
+
+
+@pytest.mark.asyncio
+async def test_async_shutdown_with_config_entry_on_unload(mock_hass, mock_session):
+    """Test unloading when DataUpdateCoordinator also registers async_shutdown on config entry."""
+    entry = _make_real_config_entry()
+    token = current_entry.set(entry)
+    try:
+        coordinator = OpenInverterDataUpdateCoordinator(mock_hass, entry)
+    finally:
+        current_entry.reset(token)
+
+    assert coordinator._handle_options_update in entry.update_listeners
+
+    # Simulate async_unload_entry explicitly calling coordinator.async_shutdown()
+    await coordinator.async_shutdown()
+
+    # Simulate ConfigEntry._async_process_on_unload running callbacks registered via async_on_unload
+    if entry._on_unload is not None:
+        while entry._on_unload:
+            if job := entry._on_unload.pop()():
+                await job
+
+    assert coordinator._handle_options_update not in entry.update_listeners

@@ -7,7 +7,7 @@ import aiohttp
 import async_timeout
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_IP_ADDRESS
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -55,7 +55,9 @@ class OpenInverterDataUpdateCoordinator(DataUpdateCoordinator):
         self._store = Store(hass, STORAGE_VERSION, f"{STORAGE_KEY}.{entry.entry_id}")
 
         # Listen for changes to the options flow
-        self._unsub_options_update_listener = self.entry.add_update_listener(self._handle_options_update)
+        self._unsub_options_update_listener: CALLBACK_TYPE | None = self.entry.add_update_listener(
+            self._handle_options_update
+        )
 
     async def async_load_saved_data(self) -> None:
         """Load saved data from storage."""
@@ -182,5 +184,7 @@ class OpenInverterDataUpdateCoordinator(DataUpdateCoordinator):
     async def async_shutdown(self) -> None:
         """Clean up listeners when the coordinator is shut down."""
         if self._unsub_options_update_listener:
-            self._unsub_options_update_listener()
+            unsub = self._unsub_options_update_listener
+            self._unsub_options_update_listener = None
+            unsub()
         await super().async_shutdown()
